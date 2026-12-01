@@ -10,6 +10,8 @@ paths:
   # GLASS LAI feeds the Sentinel model; GLASS ends 2025-12-27, so the NISAR period uses MODIS MCD15A2H LAI
   lai_glob: /oak/stanford/groups/konings/mjh/CS230/glass_lai_375m/glass_lai_375m_*.nc
   modis_lai_glob: /oak/stanford/groups/konings/mjh/CS230/modis_lai_375m/modis_lai_375m_*.nc
+  # NISAR HH/HV at NFMD cells, written by pull_nisar.py (run on the workstation, copied here)
+  nisar_dir: /oak/stanford/groups/konings/mjh/CS230/nisar
   static: /oak/stanford/groups/konings/trobinet/long_lfmc/final_lfmc/static/static_features_500m_epsg5070_float32.nc
   soils: /oak/stanford/groups/konings/trobinet/long_lfmc/final_lfmc/soils/soilgrids_top_500m_epsg5070.nc
   canopy_height: /oak/stanford/groups/konings/trobinet/long_lfmc/final_lfmc/canopy_height/gedi_canopy_height_2019_500m_epsg5070.nc
@@ -40,8 +42,8 @@ nisar:
   start_date: "2025-10-01"
   bbox: [-125.0, 31.0, -102.0, 49.5]
   frequency: frequencyA
-  # NISAR ascending is the ~06:00 local pass, matching the Sentinel-1 descending passes used for training;
-  # add D for the evening passes
+  # NISAR ascending is the ~06:00 local pass, matching the Sentinel-1 descending passes used for training.
+  # pull_nisar.py only pulls these directions, so adding D later means re-running it.
   pass_directions: [A]
   # minimum fraction of valid GCOV pixels inside a 375 m cell
   min_valid_fraction: 0.5

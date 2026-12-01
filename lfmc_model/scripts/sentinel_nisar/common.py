@@ -20,8 +20,16 @@ def log(msg):
 
 
 def load_config(path=DEFAULT_CONFIG):
+    """Load a config; a `base:` key names another config whose sections this one overrides key by key."""
     with open(path) as f:
-        return yaml.safe_load(f)
+        cfg = yaml.safe_load(f)
+    base_name = cfg.pop("base", None)
+    if base_name is None:
+        return cfg
+    base = load_config(os.path.join(os.path.dirname(os.path.abspath(path)), base_name))
+    for section, values in cfg.items():
+        base.setdefault(section, {}).update(values)
+    return base
 
 
 def yearly_files(pattern):

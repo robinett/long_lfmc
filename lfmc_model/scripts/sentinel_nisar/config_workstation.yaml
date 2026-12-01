@@ -1,0 +1,9 @@
+# Workstation overrides for pull_nisar.py (run_pull_nisar.sh). Everything not listed comes from config.yaml.
+base: config.yaml
+paths:
+  nfmd_samples: /home/mitchhung/data/nfmd/combined/nfmd_lfmc_samples_combined_20261006.csv
+  nfmd_sites: /home/mitchhung/data/nfmd/combined/site_info.csv
+  species_mapping: /home/mitchhung/data/nfmd/combined/species_to_landcover_mapping.csv
+  # only used for the 375 m grid definition
+  sar_glob: /home/mitchhung/data/longlfmc/annual_nc/sar_375m/sar_375m_*.nc
+  nisar_dir: /home/mitchhung/data/longlfmc/nisar

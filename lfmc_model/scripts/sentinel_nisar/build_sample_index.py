@@ -17,13 +17,9 @@ DATE_COL = "Date-Time (ex. 2024-01-26T00:00:00+00:00)"
 STRATIFIER_CODES = {"deciduous_forest": 41, "evergreen_forest": 42, "mixed_forest": 43}
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default=DEFAULT_CONFIG)
-    args = parser.parse_args()
-    cfg = load_config(args.config)
+def load_forest_samples(cfg):
+    """NFMD forest LFMC rows with Pacific sample date, snapped to the 375 m grid (one row per NFMD sample)."""
     paths, scfg = cfg["paths"], cfg["samples"]
-
     df = pd.read_csv(paths["nfmd_samples"], dtype=str)
     log(f"NFMD rows: {len(df):,}")
     df = df[df["Category"] != "Dead"].copy()
@@ -61,6 +57,16 @@ def main():
     n_out = int((iy < 0).sum())
     df = df[df["iy"] >= 0]
     log(f"rows with a site inside the 375 m grid: {len(df):,} ({n_out:,} outside)")
+    return df
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", default=DEFAULT_CONFIG)
+    args = parser.parse_args()
+    cfg = load_config(args.config)
+    paths = cfg["paths"]
+    df = load_forest_samples(cfg)
 
     out = (
         df.groupby(["iy", "ix", "date", "Fuel Type"], as_index=False)

@@ -8,6 +8,7 @@ the number of occupied tiles rather than the number of samples. Writes to <work_
   sar.nc          (site, time) daily Sentinel-1 vv/vh in dB, NaN on days without an acquisition
   lai.nc          (site, time) 8-day GLASS LAI
   modis_lai.nc    (site, time) 8-day MODIS LAI (NISAR period; run with --only modis_lai)
+  nisar.nc        (site, time) daily NISAR hh/hv in dB from the pulled cell table (--only nisar)
   static.nc       (site,) terrain/soil/canopy and (site, year) NLCD fractions
 """
 
@@ -102,10 +103,41 @@ def extract_static(cfg, sites, grid_x, grid_y):
     return xr.Dataset(out).assign_coords(site=sites.index.to_numpy())
 
 
+def build_nisar(cfg, sites):
+    """Daily NISAR HH/HV (dB) per site from pull_nisar.py's cell table, same-day acquisitions averaged."""
+    ncfg = cfg["nisar"]
+    obs = pd.read_parquet(os.path.join(cfg["paths"]["nisar_dir"], "nisar_gcov_cells.parquet"))
+    log(f"nisar: {len(obs):,} pulled observations")
+    obs = obs[
+        obs["direction"].isin(ncfg["pass_directions"])
+        & (obs["hh_valid"] >= ncfg["min_valid_fraction"])
+        & (obs["hv_valid"] >= ncfg["min_valid_fraction"])
+    ]
+    site_of = pd.Series(sites.index.to_numpy(), index=pd.MultiIndex.from_frame(sites[["iy", "ix"]]))
+    obs = obs.assign(site=site_of.reindex(pd.MultiIndex.from_frame(obs[["iy", "ix"]])).to_numpy())
+    obs = obs.dropna(subset=["site"]).astype({"site": np.int64})
+    log(f"nisar: {len(obs):,} observations kept (directions {ncfg['pass_directions']}, "
+        f"valid fraction >= {ncfg['min_valid_fraction']}) at {obs['site'].nunique():,} cells")
+    daily = obs.groupby(["site", "date"])[["hh", "hv"]].mean()
+    dates = daily.index.get_level_values("date")
+    times = pd.date_range(dates.min(), dates.max(), freq="D")
+    si = daily.index.get_level_values("site").to_numpy()
+    ti = times.get_indexer(dates)
+    out = {}
+    for name in ["hh", "hv"]:
+        arr = np.full((len(sites), len(times)), np.nan, dtype=np.float32)
+        arr[si, ti] = 10.0 * np.log10(daily[name].to_numpy())
+        out[name] = xr.DataArray(arr, dims=("site", "time"),
+                                 attrs={"units": "dB", "long_name": f"NISAR GCOV {name.upper()} gamma0, 375 m cell mean"})
+    ds = xr.Dataset(out, coords={"site": sites.index.to_numpy(), "time": times})
+    ds.attrs["time_convention"] = "Pacific (America/Los_Angeles) calendar day of acquisition"
+    return ds
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default=DEFAULT_CONFIG)
-    parser.add_argument("--only", nargs="+", choices=["static", "prism", "sar", "lai", "modis_lai"],
+    parser.add_argument("--only", nargs="+", choices=["static", "prism", "sar", "lai", "modis_lai", "nisar"],
                         default=["static", "prism", "sar", "lai"])
     args = parser.parse_args()
     cfg = load_config(args.config)
@@ -139,6 +171,8 @@ def main():
         out_path = os.path.join(cache_dir, f"{name}.nc")
         if name == "static":
             ds = extract_static(cfg, sites, grid_x, grid_y)
+        elif name == "nisar":
+            ds = build_nisar(cfg, sites)
         else:
             ds = extract_source(name, *sources[name], sites, workers)
         ds.to_netcdf(out_path + ".partial")
