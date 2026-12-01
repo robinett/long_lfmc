@@ -17,15 +17,11 @@ Everything needed to go from the raw inputs to NISAR transfer results. Paths and
 
 Everything is on the 375 m EPSG:5070 West US grid (7631 × 6913). All dates are **Pacific calendar days**.
 
-## 2. Who runs what, where
+## 2. Data status (2026-12-01)
 
-| Step | Where | Who | Status (2026-11-30) |
-|---|---|---|---|
-| Export SAR / GLASS LAI / MODIS LAI to annual NetCDF and copy to oak | Mitch's workstation | Mitch | SAR and GLASS LAI export running locally; nothing on oak yet; MODIS LAI not exported |
-| Combine NFMD exports and put them on oak | workstation | Mitch | done |
-| Pull NISAR coincident with NFMD (`run_pull_nisar.sh`), then copy to oak | workstation | Mitch | not run (tested on 3 granules) |
-| Add PRISM years | Sherlock | someone else | only 2023 so far |
-| Steps 1–4 in section 5 | Sherlock | runner | not run |
+Every input in section 3 is on oak **except PRISM**, which only has 2023 so far. Before running, PRISM
+must cover 2015–2025 for Sentinel training and 2024–2026 for the NISAR period. Nothing in section 5 has
+been run yet.
 
 ## 3. Inputs
 
@@ -42,87 +38,11 @@ All under `/oak/stanford/groups/konings/mjh/CS230` unless noted.
 | Species mapping | `nfmd/species_to_landcover_mapping.csv` | | Copy of `trobinet/.../nfmd/species_to_landcover_mapping.csv`, unchanged |
 | Static layers | `/oak/stanford/groups/konings/trobinet/long_lfmc/final_lfmc/{static,soils,canopy_height}/*_500m_epsg5070*.nc` | 500 m | Sampled at each 375 m cell centre (nearest neighbour) |
 | NLCD fractions | `.../final_lfmc/nlcd/nlcd_target_grid_2000_2024.zarr` | 500 m, yearly 2000–2025 | Sample year used; 2026 uses 2025 |
-| NISAR | `nisar/nisar_gcov_cells.parquet`, `nisar/nisar_gcov_granules.csv` | one row per granule-cell observation | GCOV `NISAR_L2_GCOV_PROVISIONAL_V1` HH/HV averaged over each 375 m NFMD cell, only for acquisitions coincident with NFMD samples. Made by `pull_nisar.py` (see "Pulling NISAR") |
+| NISAR | `nisar/nisar_gcov_cells.parquet` | one row per granule-cell observation | GCOV `NISAR_L2_GCOV_PROVISIONAL_V1` ascending (~06:00 local) HH/HV, linear gamma0 averaged over each 375 m NFMD forest cell, for acquisitions inside an NFMD sample's 64-day window (2025-10 to 2026-10). Columns: iy, ix, Pacific date, `hh`, `hv`, valid fractions, pixel count, granule, direction, start time |
 
-### Producing the SAR and LAI files (workstation)
-
-The source zarrs live only on the workstation:
-- `~/data/longlfmc/sar/sar_all_vars.zarr`
-- `~/data/glass_lai/GLASS_LAI_WUS.zarr`
-- `~/data/modis_lai/MCD15A2H_LAI.zarr`
-
-`export_annual_nc.py <sar|lai|modis_lai> <year>` writes one year. It writes `<out>.partial` and renames
-it when complete, and skips years that already exist. Per-block progress goes to the log. Two drivers:
-
-- `run_export_annual_nc_local.sh`: SAR and GLASS LAI into `~/data/longlfmc/annual_nc/`. Nothing goes to oak.
-  This is the one currently running. Do not edit it while it runs: bash reads scripts as it executes them.
-- `run_export_annual_nc.sh`: SAR, GLASS LAI and MODIS LAI.
-  - Writes to the same staging directory, rsyncs each finished file to oak over ssh, then deletes staged
-    files whose size on oak matches the local copy.
-  - Needs an ssh master connection opened first:
-    `ssh -o ControlMaster=yes -o ControlPath=~/.ssh/cm-%r@%h:%p -o ControlPersist=24h -fN login.sherlock.stanford.edu`
-  - Run it with `nohup ./run_export_annual_nc.sh > ~/data/longlfmc/annual_nc_export.log 2>&1 &`.
-    Years already finished by the local run are skipped and only transferred.
-
-Never write the large files through the `~/oak` sshfs mount. Recursive scans or large writes there
-leave processes stuck in uninterruptible I/O.
-
-If the local-only run finishes first, you can add MODIS LAI and transfer by hand:
-```
-cd lfmc_model/scripts/sentinel_nisar
-for y in 2025 2026; do
-  /home/mitchhung/mamba/envs/long-lfmc-sar/bin/python -u export_annual_nc.py modis_lai $y \
-    --src ~/data/modis_lai/MCD15A2H_LAI.zarr --grid ~/data/longlfmc/grid/epsg5070_375m_westUS_grid.nc4 \
-    --out ~/data/longlfmc/annual_nc/modis_lai_375m/modis_lai_375m_$y.nc
-done
-rsync -a --partial ~/data/longlfmc/annual_nc/{sar_375m,glass_lai_375m,modis_lai_375m} \
-  login.sherlock.stanford.edu:/oak/stanford/groups/konings/mjh/CS230/
-```
-Expected sizes: SAR about 12 GB/year (about 25 min/year to write), GLASS LAI about 1.6 GB/year, MODIS
-LAI about the same.
-
-### Pulling NISAR (workstation)
-
-The model only uses NISAR inside a sample's 64-day input window. So only granule-cell pairs that meet
-two conditions are pulled:
-- the cell is a 375 m NFMD forest cell, and
-- an NFMD sample at that cell falls on the acquisition's Pacific date or within the following 63 days.
-
-Raw granules are about 34k × 35k pixels each, several TB in total, and are never downloaded.
-
-How `pull_nisar.py` works:
-1. **Samples:** it builds the forest samples the same way as `build_sample_index.py`, keeping those on or
-   after `nisar.start_date`.
-2. **Search:** it searches CMR for `nisar.short_names` inside `nisar.bbox` up to the last NFMD date, and
-   keeps `pass_directions`. The direction is field 7 of the granule name; the default `A` is the ~06:00
-   local pass, matching Sentinel-1 descending.
-3. **Read:** for each coincident granule-cell pair it streams `frequencyA` `HHHH` and `HVHV` through
-   earthaccess HTTP range requests, reading only pixels whose centres fall inside the cell outline (about
-   1,400 pixels at 10 m). Linear gamma0 is averaged over valid pixels.
-4. **Write:** to `paths.nisar_dir`:
-   - `nisar_gcov_cells.parquet`: iy, ix, Pacific date, linear `hh`/`hv`, valid fractions, pixel count,
-     granule, direction, start time.
-   - `nisar_gcov_granules.csv`: one row per granule with cells requested, observations and status.
-
-   Both files are checkpointed every 25 granules.
-5. **Resume:** a re-run skips granules already pulled with the same cells. It retries failed granules and
-   adds newly published granules, and granules that cover new NFMD cells, so re-run it after NISAR
-   publishes more data or NFMD is updated.
-
-How to run it:
-- `config_workstation.yaml` overrides the NFMD, grid and output paths for the workstation; everything else
-  comes from `config.yaml`.
-- It needs Earthdata credentials in `~/.netrc` (`machine urs.earthdata.nasa.gov login <user> password <pass>`, mode 600).
-- It uses the `sentinel-nisar` conda env (`env.yaml`).
-- `run_pull_nisar.sh` runs the pull into `~/data/longlfmc/nisar/` on the workstation and does not touch
-  Sherlock: `nohup ./run_pull_nisar.sh > ~/data/longlfmc/nisar_pull.log 2>&1 &`
-- When it finishes, copy the directory to oak. The files are a few MB, so either route works:
-  - `rsync -a --exclude '*.partial' ~/data/longlfmc/nisar/ login.sherlock.stanford.edu:/oak/stanford/groups/konings/mjh/CS230/nisar/`
-  - `timeout 300 cp ~/data/longlfmc/nisar/nisar_gcov_* ~/oak/groups/konings/mjh/CS230/nisar/` (the sshfs mount)
-- Scale as of 2026-11-30: 8,560 forest samples at 595 cells from 2025-10-01 to 2026-10-06; 1,671 ascending
-  granules, of which 827 are coincident, giving 7,266 granule-cell pairs. A 3-granule test took about 80 s
-  per granule on 8 threads, so expect about 2–3 h.
-- Pulling evening passes later means adding `D` to `nisar.pass_directions` and re-running.
+The SAR and LAI files were written by `export_annual_nc.py`, NFMD by `combine_nfmd.py`, and NISAR by
+`pull_nisar.py`, all on Mitch's workstation. Those scripts are kept for reproducibility; the runner does
+not need them.
 
 ## 4. Sherlock setup (once)
 
@@ -132,8 +52,7 @@ How to run it:
    That environment needs `pytorch`, `xarray`, `netcdf4`, `zarr`, `dask`, `pandas`, `pyarrow`, `pyyaml`,
    `pyproj`, `scikit-learn`, `cartopy` and `seaborn`. Likely missing: `pyyaml`, `pyarrow`, `cartopy`,
    `seaborn`. Either install them there, or build an environment from `env.yaml` (GPU build of `pytorch` on
-   Sherlock) and change `ENV_ACTIVATE` in all four sbatch files. Sherlock needs no Earthdata access: NISAR
-   is pulled on the workstation.
+   Sherlock) and change `ENV_ACTIVATE` in all four sbatch files. No Earthdata or internet access is needed.
 3. **Access:**
    - Read: `mjh/CS230` and `trobinet/long_lfmc/final_lfmc`.
    - Write: `paths.work_dir` (default `/oak/stanford/groups/konings/mjh/CS230/sentinel_nisar`).
@@ -191,9 +110,9 @@ Output is `<work_dir>/runs/<model name>_sentinel_forest/`, containing `fold_1..6
 all-data fit). Each fold directory holds `model_epoch*.pt` (the highest epoch is the best), `norm_params.json`,
 and test outputs. The last log line prints this directory.
 
-### Step 3: `nisar_inputs.sbatch` (8 CPU, 32 GB, 4 h; needs the pulled NISAR table on oak)
+### Step 3: `nisar_inputs.sbatch` (8 CPU, 32 GB, 4 h)
 1. `build_site_cache.py --only modis_lai nisar` → `site_cache/modis_lai.nc` and `site_cache/nisar.nc`
-   (site, time; `hh`, `hv` in dB). For `nisar.nc`, the pulled observations from `paths.nisar_dir`:
+   (site, time; `hh`, `hv` in dB). For `nisar.nc`, the observations in `paths.nisar_dir`:
    - are filtered to `pass_directions`, requiring `min_valid_fraction` (0.5) of the cell valid in both
      polarisations;
    - are matched to sites by (iy, ix);
@@ -250,9 +169,11 @@ and test outputs. The last log line prints this directory.
     - `finetune`: the weather and static encoders and their projections stay frozen. The input projection
       (1e-3) and the sequence encoder, fusion transformer and head (1e-4) are trained.
     - `scratch`: the same architecture trained on NISAR alone (5e-4).
-- **Pass direction.** Sentinel-1 data are descending (~06:00 local). NISAR ascending is the morning pass
-  (the local granule is 11:11 UTC over Mississippi, about 05:11 local). Add `D` to `nisar.pass_directions`
-  to include the evening passes.
+- **NISAR HH/HV.**
+  - Each value is the mean linear gamma0 of the ~1,400 GCOV `frequencyA` pixels (10 m) whose centres fall
+    inside the 375 m cell.
+  - Only ascending (~06:00 local) passes are used, matching the Sentinel-1 descending passes; the evening
+    passes were not pulled.
 
 ## 7. Tensor layout (`inputs/<domain>/`)
 
@@ -281,11 +202,7 @@ and test outputs. The last log line prints this directory.
 - `No yearly files match ...`: a glob in `config.yaml` points at a directory with no `<name>_<year>.nc` files.
 - `kept 0/...` in `build_dataset.py`: look at the per-input lines above it. PRISM coverage is the usual cause.
 - `Output directory already exists` from the trainer: see section 5.
-- Earthdata `401` or login errors in `pull_nisar.py`: check `~/.netrc` on the workstation. Individual
-  granule failures are warnings and are recorded as `failed: ...` in `nisar_gcov_granules.csv`. Re-running
-  retries only those (and new granules).
-- `FileNotFoundError ... nisar_gcov_cells.parquet` in step 3: the NISAR pull has not been copied to
-  `paths.nisar_dir` yet.
+- `FileNotFoundError ... nisar_gcov_cells.parquet` in step 3: `paths.nisar_dir` in `config.yaml` is wrong.
 - An old `.partial` file next to an output means a killed write. The next run overwrites it.
 - Any PRISM year whose file has different variable names breaks `build_site_cache.py` with a `KeyError`.
 
@@ -303,18 +220,9 @@ Results:
   the last acquisition.
 - The trainer completed all 6 folds plus the all-data fit on CPU.
 - Fine-tuning ran on all folds, and the frozen modules were unchanged afterwards.
-- The NISAR pixel reader was checked on the local GCOV granule against an exact polygon mean, and CMR
-  granule parsing was checked on live search results.
-- Live Earthdata test (2026-11-30):
-  - The search returned 3,639 GCOV granules over the bbox (1,854 A, 1,785 D).
-  - 1,071 ascending granules cover NISAR-period sample cells, giving 14,007 granule-cell pairs.
-  - Streaming one granule with 44 cells took 116 s. All 44 cells were fully valid (about 1,405 pixels each),
-    with HH −9.9 dB and HV −17.4 dB on average.
-- `pull_nisar.py` was tested on 3 live coincident granules (21 cells):
-  - All cells were valid.
-  - A re-run skipped all 3 granules.
-  - `nisar.nc` built from the table matches the pulled values.
+- NISAR cell means match an exact polygon mean on a test granule, and `nisar.nc` built from the cell table
+  matches the stored values.
 - Accuracy numbers from the smoke test mean nothing (synthetic weather, 817 samples).
 
-Not yet run at full scale: real PRISM, all 855 cells, the full NISAR pull, or GPU training. Walltime and
+Not yet run at full scale: real PRISM, all 855 cells, or GPU training. Walltime and
 memory in the sbatch files are estimates.
