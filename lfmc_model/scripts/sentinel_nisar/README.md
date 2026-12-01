@@ -265,7 +265,13 @@ Results:
 - Fine-tuning ran on all folds, and the frozen modules were unchanged afterwards.
 - The NISAR pixel reader was checked on the local GCOV granule against an exact polygon mean, and CMR
   granule parsing was checked on live search results.
+- Live Earthdata test (2026-11-30):
+  - The search returned 3,639 GCOV granules over the bbox (1,854 A, 1,785 D).
+  - 1,071 ascending granules cover NISAR-period sample cells, giving 14,007 granule-cell pairs.
+  - Streaming one granule with 44 cells took 116 s. All 44 cells were fully valid (about 1,405 pixels each),
+    with HH −9.9 dB and HV −17.4 dB on average.
+  - Expect step 3 to take about 1–2 h with 8 threads.
 - Accuracy numbers from the smoke test mean nothing (synthetic weather, 817 samples).
 
-Not yet run at full scale: real PRISM, all 855 cells, live NISAR streaming, or GPU training. Walltime and
+Not yet run at full scale: real PRISM, all 855 cells, full NISAR extraction, or GPU training. Walltime and
 memory in the sbatch files are estimates.
