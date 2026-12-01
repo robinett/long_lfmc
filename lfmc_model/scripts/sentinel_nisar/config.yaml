@@ -1,0 +1,76 @@
+# Sentinel-1 -> NISAR forest LFMC workflow. Paths are Sherlock paths.
+paths:
+  work_dir: /oak/stanford/groups/konings/mjh/CS230/sentinel_nisar
+  nfmd_samples: /oak/stanford/groups/konings/mjh/CS230/nfmd/nfmd_lfmc_samples_combined_20261006.csv
+  nfmd_sites: /oak/stanford/groups/konings/mjh/CS230/nfmd/site_info.csv
+  species_mapping: /oak/stanford/groups/konings/mjh/CS230/nfmd/species_to_landcover_mapping.csv
+  # yearly files; every file matching the glob is used, so new PRISM years are picked up automatically
+  prism_glob: /oak/stanford/groups/konings/mjh/CS230/prism_vars_viirs_grid_*.nc
+  sar_glob: /oak/stanford/groups/konings/mjh/CS230/sar_375m/sar_375m_*.nc
+  # GLASS LAI feeds the Sentinel model; GLASS ends 2025-12-27, so the NISAR period uses MODIS MCD15A2H LAI
+  lai_glob: /oak/stanford/groups/konings/mjh/CS230/glass_lai_375m/glass_lai_375m_*.nc
+  modis_lai_glob: /oak/stanford/groups/konings/mjh/CS230/modis_lai_375m/modis_lai_375m_*.nc
+  static: /oak/stanford/groups/konings/trobinet/long_lfmc/final_lfmc/static/static_features_500m_epsg5070_float32.nc
+  soils: /oak/stanford/groups/konings/trobinet/long_lfmc/final_lfmc/soils/soilgrids_top_500m_epsg5070.nc
+  canopy_height: /oak/stanford/groups/konings/trobinet/long_lfmc/final_lfmc/canopy_height/gedi_canopy_height_2019_500m_epsg5070.nc
+  landcover_frac: /oak/stanford/groups/konings/trobinet/long_lfmc/final_lfmc/nlcd/nlcd_target_grid_2000_2024.zarr
+
+samples:
+  start_date: "2016-01-01"
+  end_date: "2026-12-31"
+  lfmc_range: [30.0, 500.0]
+  forest_classes: [evergreen_forest, deciduous_forest, mixed_forest]
+
+features:
+  weather_lookback_days: 365
+  seq_window_days: 64
+  prism_vars: [ppt, tmax, tdmean, soltotal, ppt_rolling30_anom, tmax_anom, tdmean_anom, soltotal_anom]
+  # static source -> variables, in the order they enter the MLP
+  static_vars:
+    static: [slope, elevation]
+    soils: [clay, sand]
+    canopy_height: [canopy_height]
+    landcover_frac: [barren, crops, deciduous_forest, developed, evergreen_forest, grass, mixed_forest, other, shrub, water, wetlands]
+
+extract:
+  num_workers: 16
+
+nisar:
+  short_names: [NISAR_L2_GCOV_PROVISIONAL_V1]
+  start_date: "2025-10-01"
+  bbox: [-125.0, 31.0, -102.0, 49.5]
+  frequency: frequencyA
+  # NISAR ascending is the ~06:00 local pass, matching the Sentinel-1 descending passes used for training;
+  # add D for the evening passes
+  pass_directions: [A]
+  # minimum fraction of valid GCOV pixels inside a 375 m cell
+  min_valid_fraction: 0.5
+  num_threads: 8
+
+train:
+  # passed to train_multitarget_longweather_vvvh.py
+  batch_size: 128
+  lr: 5.0e-4
+  val_split: 0.15
+  warmup_epochs: 2
+  scheduler_t_max: 40
+  adam_wd: 1.0e-4
+  dropout: 0.15
+  weather_kernel_size: 3
+  weather_d_model: 64
+  weather_max_dilation: 32
+  modis_d_model: 128
+  static_d_model: 32
+  common_d_model: 64
+
+finetune:
+  # encoders kept frozen; the sequence input projection, sequence encoder, fusion and head are trained
+  freeze: [weather_encoder, weather_to_common, static_encoder, static_to_common]
+  lr: 1.0e-4
+  # input projection gets a higher rate because its SAR columns start from scratch
+  input_proj_lr: 1.0e-3
+  batch_size: 64
+  max_epochs: 200
+  patience: 15
+  val_fraction: 0.2
+  seed: 42
