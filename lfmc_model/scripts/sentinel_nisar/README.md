@@ -23,7 +23,7 @@ Everything is on the 375 m EPSG:5070 West US grid (7631 × 6913). All dates are 
 |---|---|---|---|
 | Export SAR / GLASS LAI / MODIS LAI to annual NetCDF and copy to oak | Mitch's workstation | Mitch | SAR and GLASS LAI export running locally; nothing on oak yet; MODIS LAI not exported |
 | Combine NFMD exports and put them on oak | workstation | Mitch | done |
-| Pull NISAR coincident with NFMD and copy to oak (`run_pull_nisar.sh`) | workstation | Mitch | not run (tested on 3 granules) |
+| Pull NISAR coincident with NFMD (`run_pull_nisar.sh`), then copy to oak | workstation | Mitch | not run (tested on 3 granules) |
 | Add PRISM years | Sherlock | someone else | only 2023 so far |
 | Steps 1–4 in section 5 | Sherlock | runner | not run |
 
@@ -114,9 +114,11 @@ How to run it:
   comes from `config.yaml`.
 - It needs Earthdata credentials in `~/.netrc` (`machine urs.earthdata.nasa.gov login <user> password <pass>`, mode 600).
 - It uses the `sentinel-nisar` conda env (`env.yaml`).
-- `run_pull_nisar.sh` runs the pull into `~/data/longlfmc/nisar/`, then rsyncs it to
-  `/oak/stanford/groups/konings/mjh/CS230/nisar/` over ssh. Open the ssh master connection first, as above, then:
-  `nohup ./run_pull_nisar.sh > ~/data/longlfmc/nisar_pull.log 2>&1 &`
+- `run_pull_nisar.sh` runs the pull into `~/data/longlfmc/nisar/` on the workstation and does not touch
+  Sherlock: `nohup ./run_pull_nisar.sh > ~/data/longlfmc/nisar_pull.log 2>&1 &`
+- When it finishes, copy the directory to oak. The files are a few MB, so either route works:
+  - `rsync -a --exclude '*.partial' ~/data/longlfmc/nisar/ login.sherlock.stanford.edu:/oak/stanford/groups/konings/mjh/CS230/nisar/`
+  - `timeout 300 cp ~/data/longlfmc/nisar/nisar_gcov_* ~/oak/groups/konings/mjh/CS230/nisar/` (the sshfs mount)
 - Scale as of 2026-11-30: 8,560 forest samples at 595 cells from 2025-10-01 to 2026-10-06; 1,671 ascending
   granules, of which 827 are coincident, giving 7,266 granule-cell pairs. A 3-granule test took about 80 s
   per granule on 8 threads, so expect about 2–3 h.
