@@ -75,6 +75,12 @@ def build_parser():
         help="Variable name to keep/filter in the daily NetCDF files",
     )
     p.add_argument(
+        "--grid_path",
+        type=str,
+        default=None,
+        help="Grid NetCDF to copy 2D lat/lon from when the daily files don't carry them",
+    )
+    p.add_argument(
         "--var_min",
         type=float,
         default=-30.0,
@@ -158,6 +164,9 @@ def main():
         return
 
     first = not os.path.exists(out_zarr)
+    grid_coords = None
+    if args.grid_path:
+        grid_coords = xr.open_dataset(args.grid_path)[["lat", "lon"]]
     print(f"Processing {len(files)} files into {out_zarr} (first_write={first})")
     print(f"raw_dir={raw_dir}")
     print(f"var_name={var_name}")
@@ -167,6 +176,8 @@ def main():
         try:
             ds = ds.where((ds[var_name] >= var_range[0]) & (ds[var_name] <= var_range[1]))
             ds = add_time(ds, fp)
+            if first and grid_coords is not None:
+                ds = ds.assign_coords(lat=grid_coords["lat"], lon=grid_coords["lon"])
             ds = ds.chunk({"x": 512, "y": 512, "time": 1})
 
             if not first:

@@ -17,7 +17,7 @@ from data_processing.shared.plotting import (
 
 
 def plot_var_date(ds: xr.Dataset, var_name: str, out_dir: Path, rng: np.random.Generator):
-    da = ds["data"].sel(variable=var_name)
+    da = ds[var_name]
     tidx = choose_random_valid_time_index_stacked(da, rng, sample_stride=256)
     if tidx is None:
         print(f"Skipping {var_name}: no valid data found")
@@ -51,9 +51,7 @@ def main():
     ds = xr.open_zarr(args.zarr_path, consolidated=False)
     try:
         rng = np.random.default_rng(args.seed)
-        if "data" not in ds or "variable" not in ds.coords:
-            raise ValueError("Expected stacked zarr with data variable and variable coord")
-        var_names = [str(v) for v in ds["variable"].values.tolist()]
+        var_names = [str(v) for v in ds.data_vars]
         print("QC plotting variables:", var_names)
         for var_name in var_names:
             plot_var_date(ds, var_name, args.out_dir, rng)

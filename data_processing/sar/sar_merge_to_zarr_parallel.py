@@ -21,8 +21,8 @@ DEFAULT_VV = Path("/scratch/users/trobinet/long_lfmc/trent_datasets/sar/sar_500m
 DEFAULT_OUT = Path("/scratch/users/trobinet/long_lfmc/final_lfmc/sar/sar_all_vars.zarr")
 DEFAULT_COORD = Path("/scratch/users/trobinet/long_lfmc/final_lfmc/sar/sar_merge_queue_coord")
 
-OUT_VARS = ["vv", "vh", "vv_minus_vh", "vv_over_vh"]
-WRITE_CHUNKS = {"time": 1, "variable": 4, "y": 512, "x": 512}
+OUT_VARS = ["vv", "vh"]
+WRITE_CHUNKS = {"time": 1, "y": 512, "x": 512}
 COMPRESSOR = Blosc(cname="zstd", clevel=4, shuffle=Blosc.BITSHUFFLE)
 
 
@@ -168,19 +168,7 @@ def make_chunk_dataset(vh_ds: xr.Dataset, vv_ds: xr.Dataset, manifest: dict, chu
     vv = vv_ds["vv_backscatter"].reindex(time=time_index).astype("float32")
     vh = vh_ds["vh_backscatter"].reindex(time=time_index).astype("float32")
 
-    both = np.isfinite(vv) & np.isfinite(vh)
-    vv_minus_vh = xr.where(both, vv - vh, np.float32(np.nan)).astype("float32")
-    safe_div = both & (vh != 0)
-    vv_over_vh = xr.where(safe_div, vv / vh, np.float32(np.nan)).astype("float32")
-
-    ds = xr.Dataset(
-        {
-            "vv": vv,
-            "vh": vh,
-            "vv_minus_vh": vv_minus_vh,
-            "vv_over_vh": vv_over_vh,
-        }
-    )
+    ds = xr.Dataset({"vv": vv, "vh": vh})
 
     for coord_name in ["x", "y", "lat", "lon", "spatial_ref"]:
         if coord_name in vv_ds.coords:
@@ -190,45 +178,36 @@ def make_chunk_dataset(vh_ds: xr.Dataset, vv_ds: xr.Dataset, manifest: dict, chu
     return ds
 
 
-def to_stacked_array(ds: xr.Dataset) -> xr.DataArray:
-    ds = ds[OUT_VARS]
-    arr = ds.to_array(dim="variable", name="data").transpose("time", "variable", "y", "x")
-    arr = arr.assign_coords(variable=("variable", np.array(OUT_VARS, dtype=object)))
-    arr = arr.chunk(
-        {
-            "time": WRITE_CHUNKS["time"],
-            "variable": len(OUT_VARS),
-            "y": WRITE_CHUNKS["y"],
-            "x": WRITE_CHUNKS["x"],
-        }
-    )
-    if "lat" in arr.coords:
-        arr.coords["lat"] = arr.coords["lat"].chunk({"y": WRITE_CHUNKS["y"], "x": WRITE_CHUNKS["x"]})
-    if "lon" in arr.coords:
-        arr.coords["lon"] = arr.coords["lon"].chunk({"y": WRITE_CHUNKS["y"], "x": WRITE_CHUNKS["x"]})
-    return arr
+def to_write_dataset(ds: xr.Dataset) -> xr.Dataset:
+    ds = ds[OUT_VARS].chunk(WRITE_CHUNKS)
+    # encodings inherited from the zarr v3 sources can't be written to this v2 store
+    for name in ds.variables:
+        ds[name].encoding = {}
+    for coord_name in ["lat", "lon"]:
+        if coord_name in ds.coords:
+            ds.coords[coord_name] = ds.coords[coord_name].chunk({"y": WRITE_CHUNKS["y"], "x": WRITE_CHUNKS["x"]})
+    return ds
 
 
-def zarr_encoding_for(arr: xr.DataArray):
-    chunks = tuple(c[0] for c in arr.data.chunks)
-    return {"data": {"compressor": COMPRESSOR, "chunks": chunks}}
+def zarr_encoding_for(ds: xr.Dataset):
+    chunks = (WRITE_CHUNKS["time"], WRITE_CHUNKS["y"], WRITE_CHUNKS["x"])
+    return {var: {"compressors": (COMPRESSOR,), "chunks": chunks} for var in OUT_VARS}
 
 
-def write_first(arr: xr.DataArray, out: Path):
-    ds = arr.to_dataset(name="data")
+def write_first(ds: xr.Dataset, out: Path):
     ds.to_zarr(
         out,
         mode="w",
         consolidated=False,
         zarr_format=2,
-        encoding=zarr_encoding_for(arr),
+        encoding=zarr_encoding_for(ds),
         compute=True,
     )
 
 
-def write_time_region_data(arr: xr.DataArray, out: Path, time_start: int):
-    time_stop = time_start + int(arr.sizes["time"])
-    xr.Dataset({"data": (("time", "variable", "y", "x"), arr.data)}).to_zarr(
+def write_time_region_data(ds: xr.Dataset, out: Path, time_start: int):
+    time_stop = time_start + int(ds.sizes["time"])
+    xr.Dataset({var: (("time", "y", "x"), ds[var].data) for var in OUT_VARS}).to_zarr(
         out,
         mode="r+",
         region={"time": slice(time_start, time_stop)},
@@ -237,14 +216,15 @@ def write_time_region_data(arr: xr.DataArray, out: Path, time_start: int):
     )
 
 
-def resize_time_axis_data_array(out: Path, total_time: int):
+def resize_time_axis_data_vars(out: Path, total_time: int):
     import zarr
 
     root = zarr.open_group(str(out), mode="a")
-    data_arr = root["data"]
-    shape = tuple(data_arr.shape)
-    if shape[0] != int(total_time):
-        data_arr.resize((int(total_time), shape[1], shape[2], shape[3]))
+    for var in OUT_VARS:
+        data_arr = root[var]
+        shape = tuple(data_arr.shape)
+        if shape[0] != int(total_time):
+            data_arr.resize((int(total_time), shape[1], shape[2]))
 
 
 def write_full_time_coordinate(out: Path, manifest: dict):
@@ -341,11 +321,10 @@ def init_mode(args):
 
         first_chunk = manifest["chunks"][0]
         print(f"Init writing first chunk {first_chunk['chunk_id']} {first_chunk['start_date']}..{first_chunk['end_date']}")
-        ds_first = make_chunk_dataset(vh_ds, vv_ds, manifest, first_chunk)
-        arr_first = to_stacked_array(ds_first)
-        write_first(arr_first, args.out)
+        ds_first = to_write_dataset(make_chunk_dataset(vh_ds, vv_ds, manifest, first_chunk))
+        write_first(ds_first, args.out)
         print("Resizing data time axis for parallel region writes...")
-        resize_time_axis_data_array(args.out, manifest["total_time"])
+        resize_time_axis_data_vars(args.out, manifest["total_time"])
         print("Writing full time coordinate...")
         write_full_time_coordinate(args.out, manifest)
 
@@ -378,10 +357,9 @@ def worker_mode(args):
             meta = chunk_lookup[chunk_id]
             print(f"[seq {seq}] Processing chunk {chunk_id}: {meta['start_date']}..{meta['end_date']}")
             t0 = time.time()
-            ds_chunk = make_chunk_dataset(vh_ds, vv_ds, manifest, meta)
-            arr = to_stacked_array(ds_chunk)
+            ds_chunk = to_write_dataset(make_chunk_dataset(vh_ds, vv_ds, manifest, meta))
             print(f"[seq {seq}] Writing region time={meta['start']}:{meta['stop']}")
-            write_time_region_data(arr, args.out, time_start=int(meta["start"]))
+            write_time_region_data(ds_chunk, args.out, time_start=int(meta["start"]))
             mark_done(args.coord_dir, chunk_id, seq)
             dt = time.time() - t0
             print(f"[seq {seq}] Wrote chunk {chunk_id} in {dt:.1f}s")
