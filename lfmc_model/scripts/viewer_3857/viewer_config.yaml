@@ -37,7 +37,7 @@ datasets:
       data_source: source
       consolidated: true
       local_dataset_path: /oak/stanford/groups/konings/projects/rao_2020/data/source_products/viewer_3857/rao_s1_lfmc_3857.zarr
-      source_store: s3://rseg/sentinel1-lfmc/phase17_20261216/viewer_3857/lfmc_maps_3857.zarr
+      source_store: s3://rseg/sentinel1-lfmc/viewer_3857/lfmc_maps_3857.zarr
       source_endpoint_url: https://data.source.coop
       grid_crs: EPSG:3857
       display_variable: lfmc
@@ -53,5 +53,5 @@ datasets:
     assets:
       asset_mode: source
       local_asset_root: /oak/stanford/groups/konings/projects/rao_2020/data/source_products/viewer_3857/assets
-      source_asset_base_url: https://data.source.coop/rseg/sentinel1-lfmc/phase17_20261216/viewer_3857/assets/web_mercator_3857
+      source_asset_base_url: https://data.source.coop/rseg/sentinel1-lfmc/viewer_3857/assets/web_mercator_3857
       manifest_filename: manifest.json
